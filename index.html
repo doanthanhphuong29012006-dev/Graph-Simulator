@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô phỏng xác định Đồ thị liên thông mạnh - Đồ thị định chiều được</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        /* CSS Variables - Mặc định (Chế độ Sáng) */
+        :root {
+            --bg-main: #f0f2f5;
+            --bg-panel: #ffffff;
+            --text-main: #333333;
+            --primary: #8b9bb4;
+            --primary-hover: #6a7b96;
+            --border: #e0e0e0;
+            --list-bg: #f9f9f9;
+            --node-fill: #ffffff;
+            --link-color: #999999;
+            --input-bg: #ffffff;
+        }
+
+        /* Chế độ Tối (Dark Mode) */
+        body.dark-mode {
+            --bg-main: #18191a;
+            --bg-panel: #242526;
+            --text-main: #e4e6eb;
+            --primary: #5c6e8a;
+            --primary-hover: #4a5a73;
+            --border: #3e4042;
+            --list-bg: #3a3b3c;
+            --node-fill: #242526;
+            --link-color: #777777;
+            --input-bg: #3a3b3c;
+        }
+
+        body {
+            margin: 0; font-family: 'Segoe UI', Tahoma, sans-serif;
+            background-color: var(--bg-main); color: var(--text-main);
+            display: flex; height: 100vh; overflow: hidden;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        /* Layout */
+        .sidebar-left { width: 330px; background: var(--bg-panel); border-right: 1px solid var(--border); padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; z-index: 10; transition: 0.3s; }
+        .main-content { flex-grow: 1; display: flex; flex-direction: column; position: relative; }
+        .graph-area { flex-grow: 1; background: var(--bg-main); position: relative; cursor: crosshair; transition: 0.3s; }
+        .bottom-panel { height: 180px; background: var(--bg-panel); border-top: 1px solid var(--border); padding: 15px; overflow-y: auto; transition: 0.3s;}
+        .sidebar-right { width: 250px; background: var(--bg-panel); border-left: 1px solid var(--border); padding: 15px; overflow-y: auto; z-index: 10; transition: 0.3s;}
+
+        /* Typography & Components */
+        h3 { margin-top: 0; font-size: 14px; text-transform: uppercase; border-bottom: 1px solid var(--border); padding-bottom: 5px; margin-bottom: 10px; color: var(--text-main); }
+        .btn { padding: 8px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: 500; transition: 0.2s; background: var(--primary); color: #fff; width: 100%; margin-bottom: 5px; }
+        .btn:hover { background: var(--primary-hover); }
+        
+        input, textarea { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 4px; box-sizing: border-box; font-family: monospace; font-size: 13px; margin-bottom: 5px; background: var(--input-bg); color: var(--text-main); }
+        textarea { height: 100px; resize: none; }
+        .input-group { display: flex; gap: 5px; margin-bottom: 5px; }
+
+        /* Nút Theme Switcher */
+        .theme-toggle { position: absolute; top: 15px; right: 15px; background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-main); padding: 8px 15px; border-radius: 20px; cursor: pointer; font-weight: bold; z-index: 100; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+
+        /* SVG Graph Styling */
+        svg { width: 100%; height: 100%; }
+        .node circle { fill: var(--node-fill); stroke: var(--primary); stroke-width: 2px; transition: fill 0.3s, stroke 0.3s; cursor: grab; }
+        .node:active circle { cursor: grabbing; }
+        .node text { font-family: sans-serif; font-size: 12px; font-weight: bold; pointer-events: none; text-anchor: middle; dominant-baseline: central; fill: var(--text-main); }
+        .link { fill: none; stroke: var(--link-color); stroke-width: 2px; transition: stroke 0.3s; }
+        
+        /* Highlight colors */
+        .node.active circle { fill: #fdfd96 !important; stroke: #d4af37 !important; }
+        .node.bridge-node circle { fill: #f1aeb5 !important; stroke: #dc3545 !important; }
+        .link.bridge-link { stroke: #dc3545 !important; stroke-width: 4px; stroke-dasharray: 5,5; }
+        
+        .node.scc-1 circle { fill: #ffb3ba !important; color: #000; }
+        .node.scc-2 circle { fill: #ffdfba !important; color: #000; }
+        .node.scc-3 circle { fill: #ffffba !important; color: #000; }
+        .node.scc-4 circle { fill: #baffc9 !important; color: #000; }
+        .node.scc-5 circle { fill: #bae1ff !important; color: #000; }
+
+        /* Box & Lists */
+        .state-list { list-style-type: none; padding: 0; margin: 0; }
+        .state-list li { padding: 5px 10px; background: var(--list-bg); border: 1px solid var(--border); margin-bottom: 5px; border-radius: 3px; font-family: monospace; text-align: center; transition: all 0.3s ease; }
+        .result-box { background: var(--list-bg); padding: 10px; border: 1px solid var(--border); border-radius: 4px; min-height: 40px; font-family: monospace; margin-bottom: 10px; color: var(--text-main); line-height: 1.5; }
+    </style>
+</head>
+<body>
+
+    <button class="theme-toggle" onclick="toggleTheme()">🌓 Đổi Giao Diện</button>
+
+    <div class="sidebar-left">
+        <div>
+            <h3>1. Chế độ thủ công</h3>
+            <div style="margin-bottom: 10px; border: 1px solid var(--border); padding: 10px; border-radius: 4px;">
+                <input type="text" id="nodeIdInput" placeholder="Nhập ID đỉnh (VD: 1, 2,...)">
+                <button class="btn" onclick="addNode()">+ Thêm Đỉnh</button>
+            </div>
+            <div style="margin-bottom: 10px; border: 1px solid var(--border); padding: 10px; border-radius: 4px;">
+                <div class="input-group">
+                    <input type="text" id="edgeSource" placeholder="Từ đỉnh (VD: 1)">
+                    <input type="text" id="edgeTarget" placeholder="Tới đỉnh (VD: 2)">
+                </div>
+                <button class="btn" onclick="addEdge()">+ Thêm Cạnh</button>
+            </div>
+            <button class="btn" style="background:#dc3545; margin-top: 5px;" onclick="clearGraph()">Xóa Toàn Bộ Đồ Thị</button>
+        </div>
+
+        <div>
+            <h3>2. Sinh đồ thị tự động</h3>
+            <div style="border: 1px solid var(--border); padding: 10px; border-radius: 4px;">
+                <input type="number" id="randomNodeCount" placeholder="Nhập số lượng đỉnh (VD: 6)" min="2" max="30">
+                <button class="btn" onclick="generateRandomGraph()">Sinh Tự Động</button>
+            </div>
+        </div>
+
+        <div>
+            <h3>3. Dữ liệu đầu vào (Ma trận kề)</h3>
+            <div style="border: 1px solid var(--border); padding: 10px; border-radius: 4px;">
+                <textarea id="matrixInput" placeholder="Nhập ma trận kề..."></textarea>
+                <button class="btn" onclick="applyMatrix()">Tạo từ dữ liệu (Apply)</button>
+            </div>
+        </div>
+
+        <div>
+            <h3>4. Thuật Toán</h3>
+            <button class="btn" style="background: #ffb3ba; color: #000; padding: 10px;" onclick="findSCC()">1. Xác định Liên Thông Mạnh</button>
+            <button class="btn" style="background: #bae1ff; color: #000; padding: 10px; margin-top: 5px;" onclick="checkOrientable()">2. Kiểm tra Định Chiều Được</button>
+        </div>
+    </div>
+
+    <div class="main-content">
+        <div class="graph-area" id="graphArea">
+            <svg id="graphSvg">
+                <defs>
+                    <marker id="arrow" viewBox="0 -5 10 10" refX="18" refY="0" markerWidth="6" markerHeight="6" orient="auto">
+                        <path d="M0,-5L10,0L0,5" fill="var(--link-color)"></path>
+                    </marker>
+                </defs>
+            </svg>
+        </div>
+        
+        <div class="bottom-panel">
+            <h3>Kết Quả / Output</h3>
+            <div id="resultOutput" class="result-box">(Chưa có dữ liệu)</div>
+            <h3>Log Chi Tiết</h3>
+            <div id="logOutput" style="font-family: monospace; font-size: 13px; color: var(--text-main); opacity: 0.9; line-height: 1.6;"></div>
+        </div>
+    </div>
+
+    <div class="sidebar-right">
+        <h3>Trạng thái Stack</h3>
+        <ul class="state-list" id="stateContainer">
+            <li style="background: transparent; border: none; opacity: 0.5;">(Rỗng)</li>
+        </ul>
+    </div>
+
+    <script>
+        // --- THEME SWITCHER ---
+        function toggleTheme() {
+            document.body.classList.toggle('dark-mode');
+        }
+
+        // --- CẤU HÌNH D3.JS & DỮ LIỆU ĐỒ THỊ ---
+        const svg = d3.select("#graphSvg");
+        let width = document.getElementById("graphArea").clientWidth;
+        let height = document.getElementById("graphArea").clientHeight;
+
+        let nodes = [];
+        let links = [];
+
+        // GIẢM LỰC ĐẨY TỪ -500 XUỐNG -200 ĐỂ ĐỒ THỊ KHÔNG BỊ VĂNG RA XA
+        const simulation = d3.forceSimulation(nodes)
+            .force("charge", d3.forceManyBody().strength(-200)) 
+            .force("link", d3.forceLink(links).id(d => d.id).distance(80)) // Rút ngắn chiều dài cạnh
+            .force("center", d3.forceCenter(width / 2, height / 2))
+            .force("collide", d3.forceCollide().radius(30));
+
+        let linkGroup = svg.append("g").attr("class", "links");
+        let nodeGroup = svg.append("g").attr("class", "nodes");
+
+        function updateGraph() {
+            const linkSelection = linkGroup.selectAll("path.link").data(links, d => `${d.source.id || d.source}-${d.target.id || d.target}`);
+            linkSelection.exit().remove();
+            linkSelection.enter().append("path")
+                .attr("class", "link")
+                .attr("marker-end", "url(#arrow)");
+            
+            const nodeSelection = nodeGroup.selectAll("g.node").data(nodes, d => d.id);
+            nodeSelection.exit().remove();
+            
+            const nodeEnter = nodeSelection.enter().append("g")
+                .attr("class", "node")
+                .call(d3.drag()
+                    .on("start", dragstarted)
+                    .on("drag", dragged)
+                    .on("end", dragended))
+                .on("dblclick", unpinNode); // Nháy đúp để bỏ ghim
+
+            nodeEnter.append("circle").attr("r", 16);
+            nodeEnter.append("text").text(d => d.id);
+
+            simulation.nodes(nodes).on("tick", ticked);
+            simulation.force("link").links(links);
+            simulation.alpha(1).restart();
+
+            updateMatrixUI();
+        }
+
+        function ticked() {
+            linkGroup.selectAll("path.link").attr("d", d => {
+                const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+                const dr = Math.sqrt(dx * dx + dy * dy) * 1.5; 
+                return `M${d.source.x},${d.source.y}A${dr},${dr} 0 0,1 ${d.target.x},${d.target.y}`;
+            });
+            nodeGroup.selectAll("g.node").attr("transform", d => {
+                d.x = Math.max(20, Math.min(width - 20, d.x));
+                d.y = Math.max(20, Math.min(height - 20, d.y));
+                return `translate(${d.x},${d.y})`;
+            });
+        }
+
+        // --- FIX VẤN ĐỀ KÉO THẢ (GHIM VỊ TRÍ) ---
+        function dragstarted(event, d) { 
+            if (!event.active) simulation.alphaTarget(0.3).restart(); 
+            d.fx = d.x; d.fy = d.y; 
+        }
+        function dragged(event, d) { 
+            d.fx = event.x; d.fy = event.y; 
+        }
+        function dragended(event, d) { 
+            if (!event.active) simulation.alphaTarget(0); 
+            // Đã xóa d.fx = null và d.fy = null ở đây.
+            // Điều này giúp đỉnh bị "ghim" lại chỗ cũ sau khi bạn nhả chuột ra.
+        }
+        // Hàm phụ: Nháy đúp chuột để gỡ ghim
+        function unpinNode(event, d) {
+            d.fx = null;
+            d.fy = null;
+            simulation.alphaTarget(0.3).restart();
+            printLog(`<i>Đã gỡ ghim vị trí cho đỉnh [${d.id}].</i>`);
+        }
+
+        // --- ĐỒNG BỘ MA TRẬN KỀ ---
+        function updateMatrixUI() {
+            let n = nodes.length;
+            if (n === 0) { document.getElementById("matrixInput").value = ""; return; }
+            let matrix = Array(n).fill(0).map(() => Array(n).fill(0));
+            let nodeToIndex = {};
+            nodes.forEach((node, index) => { nodeToIndex[node.id] = index; });
+            
+            links.forEach(l => {
+                let u = typeof l.source === 'object' ? l.source.id : l.source;
+                let v = typeof l.target === 'object' ? l.target.id : l.target;
+                let uIdx = nodeToIndex[u]; let vIdx = nodeToIndex[v];
+                if (uIdx !== undefined && vIdx !== undefined) matrix[uIdx][vIdx] = 1;
+            });
+            document.getElementById("matrixInput").value = matrix.map(row => row.join(" ")).join("\n");
+        }
+
+        function applyMatrix() {
+            const text = document.getElementById("matrixInput").value.trim();
+            if(!text) return;
+            let lines = text.split('\n').map(l => l.trim().split(/\s+/).map(Number));
+            let n = lines.length;
+            nodes = []; links = [];
+            let cx = width / 2; let cy = height / 2;
+            for(let i=0; i<n; i++) nodes.push({id: (i+1).toString(), x: cx + (Math.random() * 80 - 40), y: cy + (Math.random() * 80 - 40)});
+            for(let i=0; i<n; i++) {
+                for(let j=0; j<lines[i].length; j++) {
+                    if(lines[i][j] === 1) links.push({source: (i+1).toString(), target: (j+1).toString()});
+                }
+            }
+            updateGraph();
+            printLog("Đã vẽ lại đồ thị từ Ma trận kề.");
+        }
+
+        // --- UI UTILS & THÊM THỦ CÔNG ---
+        function clearGraph() {
+            nodes = []; links = [];
+            document.getElementById("resultOutput").innerHTML = "(Chưa có dữ liệu)";
+            document.getElementById("logOutput").innerHTML = "";
+            updateStateUI([]);
+            updateGraph();
+        }
+
+        function addNode() {
+            let idInput = document.getElementById("nodeIdInput").value.trim();
+            if(!idInput) return alert("Vui lòng nhập ID đỉnh!");
+            idInput = idInput.toString();
+            if(nodes.find(n => n.id === idInput)) return alert("Đỉnh này đã tồn tại!");
+            let cx = width / 2 + (Math.random() * 20 - 10);
+            let cy = height / 2 + (Math.random() * 20 - 10);
+            nodes.push({ id: idInput, x: cx, y: cy });
+            updateGraph();
+            printLog(`Đã thêm Đỉnh [${idInput}].`);
+            document.getElementById("nodeIdInput").value = ""; document.getElementById("nodeIdInput").focus();
+        }
+
+        function addEdge() {
+            let u = document.getElementById("edgeSource").value.trim();
+            let v = document.getElementById("edgeTarget").value.trim();
+            if(!u || !v) return alert("Vui lòng nhập đủ 2 ID đỉnh!");
+            u = u.toString(); v = v.toString();
+            if(!nodes.find(n => n.id === u) || !nodes.find(n => n.id === v)) return alert("Một hoặc cả hai đỉnh không tồn tại!");
+            links.push({source: u, target: v});
+            updateGraph();
+            printLog(`Đã thêm Cạnh: [${u}] -> [${v}]`);
+            document.getElementById("edgeSource").value = ""; document.getElementById("edgeTarget").value = ""; document.getElementById("edgeSource").focus();
+        }
+
+        function generateRandomGraph() {
+            let countInput = document.getElementById("randomNodeCount").value;
+            let count = parseInt(countInput);
+            if(!count || count < 2) count = 5; 
+            if(count > 30) { count = 30; alert("Giới hạn tối đa 30 đỉnh."); }
+
+            nodes = []; links = [];
+            let cx = width / 2; let cy = height / 2;
+
+            for(let i = 1; i <= count; i++) {
+                // Đẩy các đỉnh sát vào tâm một chút khi random
+                nodes.push({ id: i.toString(), x: cx + (Math.random() * 60 - 30), y: cy + (Math.random() * 60 - 30) });
+            }
+
+            let prob = 0.25;
+            for(let i = 1; i <= count; i++) {
+                for(let j = 1; j <= count; j++) {
+                    if(i !== j && Math.random() < prob) links.push({source: i.toString(), target: j.toString()});
+                }
+            }
+
+            updateGraph();
+            printLog(`Đã sinh tự động đồ thị ngẫu nhiên với ${count} đỉnh.`);
+        }
+
+        function updateStateUI(items) {
+            const container = document.getElementById("stateContainer");
+            container.innerHTML = "";
+            if(items.length === 0) {
+                container.innerHTML = '<li style="background: transparent; border: none; opacity: 0.5;">(Rỗng)</li>';
+                return;
+            }
+            items.forEach((item, index) => {
+                let li = document.createElement("li");
+                li.innerText = item;
+                if (index === items.length - 1) {
+                    li.style.background = "var(--primary)";
+                    li.style.color = "#fff";
+                    li.innerText += " (Đỉnh Stack)";
+                }
+                container.appendChild(li);
+            });
+        }
+
+        function printLog(msg) {
+            const log = document.getElementById("logOutput");
+            log.innerHTML += `<div>${msg}</div>`;
+            log.scrollTop = log.scrollHeight;
+        }
+
+        const sleep = ms => new Promise(res => setTimeout(res, ms));
+
+        function resetColors() {
+            d3.selectAll(".node").attr("class", "node");
+            d3.selectAll(".link").attr("class", "link");
+        }
+
+        // Khởi tạo ban đầu
+        document.getElementById("randomNodeCount").value = 6;
+        generateRandomGraph();
+
+        // --- THUẬT TOÁN ĐỒ THỊ ---
+        function getAdjacencyList() {
+            let adj = {}; nodes.forEach(n => adj[n.id] = []);
+            links.forEach(l => {
+                let u = l.source.id !== undefined ? l.source.id : l.source;
+                let v = l.target.id !== undefined ? l.target.id : l.target;
+                adj[u].push(v);
+            });
+            return adj;
+        }
+
+        // 1. LIÊN THÔNG MẠNH (Kosaraju) - ĐÃ TĂNG THỜI GIAN DELAY LÊN NHIỀU LẦN
+        async function findSCC() {
+            resetColors(); let adj = getAdjacencyList(); let n = nodes.length; if(n === 0) return;
+            document.getElementById("resultOutput").innerHTML = "Đang chạy Kosaraju..."; document.getElementById("logOutput").innerHTML = "";
+            printLog("<b style='color:#007bff;'>Bước 1: Duyệt DFS tạo Stack theo thời gian hoàn thành (Finishing Time).</b>");
+            let visited = new Set(); let stack = [];
+            
+            async function dfsStep1(u) {
+                visited.add(u);
+                for(let v of adj[u]) if(!visited.has(v)) await dfsStep1(v);
+                stack.push(u); updateStateUI(stack);
+                d3.selectAll(".node").filter(d => d.id === u).classed("active", true); 
+                printLog(`+ Thăm xong [${u}], đẩy vào Stack.`);
+                await sleep(1000); // Tăng từ 300ms lên 1 giây
+            }
+            for(let node of nodes) if(!visited.has(node.id)) await dfsStep1(node.id);
+
+            printLog("<br><b style='color:#007bff;'>Bước 2: Tạo đồ thị chuyển vị (Ảo).</b>");
+            let adjT = {}; nodes.forEach(n => adjT[n.id] = []);
+            links.forEach(l => {
+                let u = l.source.id !== undefined ? l.source.id : l.source;
+                let v = l.target.id !== undefined ? l.target.id : l.target;
+                adjT[v].push(u); 
+            });
+            await sleep(1500); // Dừng 1.5 giây để người xem chuẩn bị
+
+            printLog("<br><b style='color:#007bff;'>Bước 3: Lấy từng đỉnh từ Stack ra và phân cụm (DFS ngược).</b>");
+            visited.clear(); let sccList = []; let colorIndex = 1; resetColors();
+            async function dfsStep3(u, currentSCC) {
+                visited.add(u); currentSCC.push(u);
+                d3.selectAll(".node").filter(d => d.id === u).classed(`scc-${colorIndex}`, true); 
+                await sleep(800); // Đổi màu chậm lại để dễ thấy sự loang màu
+                for(let v of adjT[u]) if(!visited.has(v)) await dfsStep3(v, currentSCC);
+            }
+
+            while(stack.length > 0) {
+                let u = stack.pop(); updateStateUI(stack);
+                if(!visited.has(u)) {
+                    printLog(`> Rút đỉnh [${u}] từ đỉnh Stack để bắt đầu loang cụm SCC mới.`);
+                    let currentSCC = []; await dfsStep3(u, currentSCC);
+                    sccList.push(currentSCC); printLog(` => <b>Phát hiện SCC: {${currentSCC.join(", ")}}</b>`);
+                    colorIndex = (colorIndex % 5) + 1; 
+                    await sleep(1200); // Dừng lại 1.2s trước khi rút đỉnh tiếp theo
+                } else {
+                    printLog(`> Rút đỉnh [${u}] nhưng đã được thăm, bỏ qua.`);
+                    await sleep(600);
+                }
+            }
+            
+            let resultHTML = "<b>Các thành phần liên thông mạnh (SCC):</b><br>";
+            sccList.forEach((scc, i) => resultHTML += `SCC ${i+1}: { ${scc.join(", ")} } <br>`);
+            document.getElementById("resultOutput").innerHTML = resultHTML;
+            printLog("<br><b>Hoàn tất thuật toán Kosaraju.</b>");
+        }
+
+        // 2. ĐỒ THỊ ĐỊNH CHIỀU ĐƯỢC - ĐÃ TĂNG DELAY
+        async function checkOrientable() {
+            resetColors();
+            if(nodes.length === 0) return;
+            document.getElementById("resultOutput").innerHTML = "Đang kiểm tra Định chiều được (Định lý Robbins)...";
+            document.getElementById("logOutput").innerHTML = "";
+            printLog("<i>Lưu ý: Hệ thống đang duyệt đồ thị vô hướng để tìm cạnh cầu.</i>");
+
+            let adjUndirected = {}; nodes.forEach(n => adjUndirected[n.id] = new Set());
+            links.forEach(l => {
+                let u = l.source.id !== undefined ? l.source.id : l.source;
+                let v = l.target.id !== undefined ? l.target.id : l.target;
+                adjUndirected[u].add(v); adjUndirected[v].add(u);
+            });
+
+            let visited = new Set();
+            let tin = {}, low = {};
+            let timer = 0;
+            let bridges = [];
+
+            async function dfsBridge(v, p = null) {
+                visited.add(v);
+                tin[v] = low[v] = timer++;
+                
+                d3.selectAll(".node").filter(d => d.id === v).classed("active", true);
+                await sleep(1000); // Chậm lại để thấy đỉnh đang thăm
+
+                for (let to of adjUndirected[v]) {
+                    if (to === p) continue;
+                    if (visited.has(to)) {
+                        low[v] = Math.min(low[v], tin[to]);
+                    } else {
+                        await dfsBridge(to, v);
+                        low[v] = Math.min(low[v], low[to]);
+                        if (low[to] > tin[v]) {
+                            bridges.push([v, to]);
+                            printLog(`<span style="color:#dc3545; font-weight:bold;">Phát hiện cạnh cầu: [${v}] - [${to}]</span>`);
+                            d3.selectAll(".link").filter(d => 
+                                (d.source.id === v && d.target.id === to) || (d.source.id === to && d.target.id === v)
+                            ).classed("bridge-link", true);
+                            d3.selectAll(".node").filter(d => d.id === v || d.id === to).classed("bridge-node", true);
+                            await sleep(2000); // Dừng hẳn 2 giây khi phát hiện cạnh cầu để người xem chú ý
+                        }
+                    }
+                }
+                d3.selectAll(".node").filter(d => d.id === v).classed("active", false);
+            }
+
+            printLog("Bắt đầu DFS tìm cạnh cầu (Bridge)...");
+            await dfsBridge(nodes[0].id);
+
+            let isConnected = (visited.size === nodes.length);
+            
+            let resultHTML = "";
+            if(!isConnected) {
+                resultHTML = "<span style='color:#dc3545;'><b>Kết quả: KHÔNG định chiều được.</b><br>Lý do: Đồ thị không liên thông.</span>";
+                printLog("Lỗi: Đồ thị bị đứt gãy (không liên thông).");
+            } else if (bridges.length > 0) {
+                resultHTML = `<span style='color:#dc3545;'><b>Kết quả: KHÔNG định chiều được.</b><br>Lý do: Tồn tại ${bridges.length} cạnh cầu.</span>`;
+            } else {
+                resultHTML = "<span style='color:#28a745;'><b>Kết quả: CÓ THỂ ĐỊNH CHIỀU ĐƯỢC.</b><br>Lý do: Đồ thị liên thông và không có cạnh cầu.</span>";
+            }
+            
+            document.getElementById("resultOutput").innerHTML = resultHTML;
+            printLog("<br><b>Hoàn tất kiểm tra.</b>");
+        }
+    </script>
+</body>
+</html>
